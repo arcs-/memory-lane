@@ -88,14 +88,7 @@ watch(pct, update);
             fill="var(--color-accent)"
             stroke="#111"
             stroke-width="1.5"
-          >
-            <animate
-              attributeName="r"
-              values="7;10;7"
-              dur="1.1s"
-              repeatCount="indefinite"
-            />
-          </circle>
+          />
         </g>
       </g>
     </svg>

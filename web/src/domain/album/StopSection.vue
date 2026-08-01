@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMotion } from '@/domain/media/useMotion';
 import AlbumThumb from './AlbumThumb.vue';
@@ -54,19 +54,88 @@ function commitTitle(e: Event) {
   editingTitle.value = false;
 }
 
-// mosaic: first photo leads as a hero, then large 2x2 features recur on an 11-tile rhythm with
-// wide 2x1s staggered between (11 is coprime to the 2/3/4-column breakpoints, so the pattern
-// never locks to the grid). No tall 1x2 tiles; dense flow backfills the gaps.
+// mosaic: assembled from row-complete blocks — every block fills its grid rows exactly, so
+// the dense flow can never leave a hole regardless of photo count. A hero block leads, then
+// wides, triples and opposite-side heroes cycle for rhythm; a remainder of one photo becomes
+// a full-width tile, favouring one big picture over a small filler. Alternating stops use
+// the mirrored blocks, so the big images sit right-aligned as often as left-aligned.
 // Stops with 1–3 photos skip the mosaic — gridClass lays them out bespoke instead.
-function tileSpan(i: number, n: number): string {
-  if (n <= 2) return '';
-  if (n === 3) return i === 0 ? 'sm:row-span-2' : ''; // hero left, two wide tiles stacked right
-  if (i === 0) return 'col-span-2 row-span-2';
-  const m = i % 11;
-  if (m === 4 || m === 9) return 'col-span-2 row-span-2';
-  if (m === 2 || m === 7) return 'col-span-2';
-  return '';
+type TileRole = 'hero' | 'wide' | 'single' | 'full';
+type MosaicSide = 'left' | 'right';
+
+const LEAD_BLOCK: Record<MosaicSide, TileRole[]> = {
+  left: ['hero', 'single', 'single'],
+  right: ['single', 'hero', 'single'],
+};
+const BLOCK_CYCLE: Record<MosaicSide, TileRole[][]> = {
+  left: [
+    ['single', 'wide'],
+    ['single', 'single', 'single'],
+    ['single', 'hero', 'single'],
+    ['wide', 'single'],
+  ],
+  right: [
+    ['wide', 'single'],
+    ['single', 'single', 'single'],
+    ['hero', 'single', 'single'],
+    ['single', 'wide'],
+  ],
+};
+const CLOSING_PAIR: Record<MosaicSide, TileRole[]> = {
+  left: ['wide', 'single'],
+  right: ['single', 'wide'],
+};
+
+function mosaicRoles(count: number, side: MosaicSide): TileRole[] {
+  const roles: TileRole[] = [...LEAD_BLOCK[side]];
+  let cycleIndex = 0;
+  while (roles.length < count) {
+    const remaining = count - roles.length;
+    if (remaining === 1) {
+      roles.push('full');
+    } else if (remaining === 2) {
+      roles.push(...CLOSING_PAIR[side]);
+    } else {
+      roles.push(...BLOCK_CYCLE[side][cycleIndex % BLOCK_CYCLE[side].length]!);
+      cycleIndex += 1;
+    }
+  }
+  return roles;
 }
+
+// Blocks are shaped for the three-column layout; phones show two columns, where heroes,
+// wides and fulls all just span the whole width. An odd number of single tiles would leave
+// one phone-side hole at the end of the grid, so the last single widens to close its row.
+const PHONE_SPAN: Record<TileRole, string> = {
+  hero: 'col-span-2 row-span-2',
+  wide: 'col-span-2',
+  full: 'col-span-2',
+  single: 'col-span-1',
+};
+const WIDE_SCREEN_SPAN: Record<TileRole, string> = {
+  hero: 'sm:col-span-2 sm:row-span-2',
+  wide: 'sm:col-span-2 sm:row-span-1',
+  full: 'sm:col-span-3 sm:row-span-1',
+  single: 'sm:col-span-1 sm:row-span-1',
+};
+
+function mosaicSpans(count: number, side: MosaicSide): string[] {
+  const roles = mosaicRoles(count, side);
+  const singleCount = roles.filter((role) => role === 'single').length;
+  const phoneWidenedIndex = singleCount % 2 === 1 ? roles.lastIndexOf('single') : -1;
+  return roles.map((role, index) => {
+    const phoneSpan = index === phoneWidenedIndex ? PHONE_SPAN.wide : PHONE_SPAN[role];
+    return `${phoneSpan} ${WIDE_SCREEN_SPAN[role]}`;
+  });
+}
+
+const tileSpans = computed<string[]>(() => {
+  const count = props.stop.photos.length;
+  const side: MosaicSide = props.index % 2 === 0 ? 'left' : 'right';
+  if (count <= 2) return props.stop.photos.map(() => '');
+  if (count === 3) return side === 'left' ? ['sm:row-span-2', '', ''] : ['', 'sm:row-span-2', '']; // hero beside two stacked wide tiles
+  return mosaicSpans(count, side);
+});
 
 // Small stops deserve big photos: a single photo spans the whole row as a wide hero, a pair
 // splits the row into two large halves, a trio puts a tall hero beside two stacked wide tiles
@@ -76,7 +145,7 @@ function gridClass(n: number): string {
   if (n === 1) return 'grid-cols-1 auto-rows-[68cqw] sm:auto-rows-[52cqw]';
   if (n === 2) return 'grid-cols-1 auto-rows-[60cqw] sm:grid-cols-2 sm:auto-rows-[38cqw]';
   if (n === 3) return 'grid-cols-1 auto-rows-[60cqw] sm:grid-cols-2 sm:auto-rows-[26cqw]';
-  return 'grid-flow-dense grid-cols-2 auto-rows-[52cqw] sm:grid-cols-3 sm:auto-rows-[34cqw] lg:grid-cols-4 lg:auto-rows-[26cqw]';
+  return 'grid-flow-dense grid-cols-2 auto-rows-[52cqw] sm:grid-cols-3 sm:auto-rows-[34cqw]';
 }
 </script>
 
@@ -244,7 +313,7 @@ function gridClass(n: number): string {
           :aria-label="p.isVideo
             ? t('album.viewVideo', { j: j + 1, n: stop.photos.length })
             : t('album.viewPhoto', { j: j + 1, n: stop.photos.length })"
-          :class="['group h-full cursor-zoom-in', tileSpan(j, stop.photos.length)]"
+          :class="['group h-full cursor-zoom-in', tileSpans[j]]"
           @click="emit('open-photo', p)"
           @keydown.enter.prevent="emit('open-photo', p)"
           @keydown.space.prevent="emit('open-photo', p)"
